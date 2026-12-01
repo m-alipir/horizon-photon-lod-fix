@@ -1,0 +1,289 @@
+diff --git a/crates/horizon-client-render/src/gfx/pack_atlas.rs b/crates/horizon-client-render/src/gfx/pack_atlas.rs
+index b1f593c498..ca2287e377 100644
+--- a/crates/horizon-client-render/src/gfx/pack_atlas.rs
++++ b/crates/horizon-client-render/src/gfx/pack_atlas.rs
+@@ -876,6 +876,7 @@ impl PackAtlas {
+             paged_maps: false,
+             water_mask: false,
+             water_patches: false,
++            terrain_handover: Some("vec4(hz_v_pos, hz_origin.w)"),
+         }
+     }
+ }
+diff --git a/crates/horizon-client-render/src/gfx/pack_atlas/fade_test.rs b/crates/horizon-client-render/src/gfx/pack_atlas/fade_test.rs
+index db907ec7a8..1e4ecf3264 100644
+--- a/crates/horizon-client-render/src/gfx/pack_atlas/fade_test.rs
++++ b/crates/horizon-client-render/src/gfx/pack_atlas/fade_test.rs
+@@ -83,7 +83,8 @@ fn terrain_fade_reaches_pack_pixels_through_real_instances() {
+         ("finished", Some(&uploaded), 1000, 1000, 0, 1.0),
+         ("disabled", Some(&uploaded), 0, 0, 0, 1.0),
+         ("no upload transition", None, 0, 1000, 0, 1.0),
+-        ("distant handover", Some(&uploaded), 500, 1000, 17, 1.0),
++        ("handover held", Some(&uploaded), 500, 1000, 65, 1.0),
++        ("handover first frame", Some(&uploaded), 500, 1000, 1, 1.0),
+     ];
+     let mut count = 0;
+     for requested in [false, true] {
+@@ -162,12 +163,16 @@ fn terrain_fade_reaches_pack_pixels_through_real_instances() {
+                         );
+                         // The fade reaches the program whether the pack requested it or not.
+                         let fade = expected;
+-                        let expected = [
+-                            fade,
+-                            if geometry { 0.8125 } else { fade },
+-                            128.0 / 255.0,
+-                            0.25,
+-                        ];
++                        let expected = if name != "shadow" && handover == 1 {
++                            [0.0; 4]
++                        } else {
++                            [
++                                fade,
++                                if geometry { 0.8125 } else { fade },
++                                128.0 / 255.0,
++                                0.25,
++                            ]
++                        };
+                         assert!(
+                             pixel
+                                 .iter()
+@@ -182,7 +187,7 @@ fn terrain_fade_reaches_pack_pixels_through_real_instances() {
+         }
+     }
+     eprintln!("terrain fade pack-to-pixel cases executed: {count}");
+-    assert_eq!(count, 98);
++    assert_eq!(count, 112);
+ }
+ 
+ /// `horizonTier`: the HDR tier the mesher marks a light source's faces with (`mesher::emitting`),
+diff --git a/crates/horizon-client-render/src/gfx/pack_entities.rs b/crates/horizon-client-render/src/gfx/pack_entities.rs
+index 0859958885..a445ba8666 100644
+--- a/crates/horizon-client-render/src/gfx/pack_entities.rs
++++ b/crates/horizon-client-render/src/gfx/pack_entities.rs
+@@ -132,6 +132,7 @@ pub fn inputs() -> horizon_shaders::GbuffersInputs {
+         paged_maps: true,
+         water_mask: false,
+         water_patches: false,
++        terrain_handover: None,
+     }
+ }
+ 
+@@ -199,6 +200,7 @@ pub fn cloud_inputs() -> horizon_shaders::GbuffersInputs {
+         paged_maps: false,
+         water_mask: false,
+         water_patches: false,
++        terrain_handover: None,
+     }
+ }
+ 
+diff --git a/crates/horizon-client-render/src/gfx/pack_lines.rs b/crates/horizon-client-render/src/gfx/pack_lines.rs
+index 72aa13b3f7..40aff3b87d 100644
+--- a/crates/horizon-client-render/src/gfx/pack_lines.rs
++++ b/crates/horizon-client-render/src/gfx/pack_lines.rs
+@@ -56,6 +56,7 @@ pub fn inputs() -> horizon_shaders::GbuffersInputs {
+         paged_maps: false,
+         water_mask: false,
+         water_patches: false,
++        terrain_handover: None,
+     }
+ }
+ 
+diff --git a/crates/horizon-client-render/src/gfx/pack_paged_maps_tests.rs b/crates/horizon-client-render/src/gfx/pack_paged_maps_tests.rs
+index 8387173025..0f548eeb06 100644
+--- a/crates/horizon-client-render/src/gfx/pack_paged_maps_tests.rs
++++ b/crates/horizon-client-render/src/gfx/pack_paged_maps_tests.rs
+@@ -94,6 +94,7 @@ void main() {
+             paged_maps: true,
+             water_mask: false,
+             water_patches: false,
++            terrain_handover: None,
+             ..Default::default()
+         }),
+         ..Default::default()
+diff --git a/crates/horizon-client-render/src/gfx/pack_post/depth_test.rs b/crates/horizon-client-render/src/gfx/pack_post/depth_test.rs
+index 8edc5bc83e..5be3a620ad 100644
+--- a/crates/horizon-client-render/src/gfx/pack_post/depth_test.rs
++++ b/crates/horizon-client-render/src/gfx/pack_post/depth_test.rs
+@@ -322,7 +322,7 @@ fn check(sampler: &str, stage: Stage, scene: Scene, expected: [u8; 4]) {
+     let hand = matches!(scene, Scene::Terrain { hand: true, .. });
+     let water = matches!(scene, Scene::Terrain { water: true, .. } | Scene::WaterOnly);
+     let inputs=horizon_shaders::GameInputs {
+-        terrain:terrain.then(|| horizon_shaders::GbuffersInputs { declarations:"layout(location=0)in vec3 fixture_position;\n".into(),body:"hz_Vertex=vec4(fixture_position,1.0);hz_Color=vec4(1.0);hz_MultiTexCoord0=vec4(0.0);hz_MultiTexCoord1=vec4(240.0);hz_MultiTexCoord2=vec4(240.0);hz_Normal=vec3(0.0,0.0,1.0);\n".into(),attributes:vec![],after:String::new(),alpha_test:None,parts:None,item_id_declared:false,far_depth:false,paged_maps:false,water_mask:false,water_patches:false }),
++        terrain:terrain.then(|| horizon_shaders::GbuffersInputs { declarations:"layout(location=0)in vec3 fixture_position;\n".into(),body:"hz_Vertex=vec4(fixture_position,1.0);hz_Color=vec4(1.0);hz_MultiTexCoord0=vec4(0.0);hz_MultiTexCoord1=vec4(240.0);hz_MultiTexCoord2=vec4(240.0);hz_Normal=vec3(0.0,0.0,1.0);\n".into(),attributes:vec![],after:String::new(),alpha_test:None,parts:None,item_id_declared:false,far_depth:false,paged_maps:false,water_mask:false,water_patches:false,terrain_handover:None }),
+         hand:hand.then(crate::gfx::pack_hand::inputs),..Default::default()
+     };
+     let mut post = gpu.load(
+@@ -736,6 +736,7 @@ fn shadow_depth_map_reads(
+             paged_maps: false,
+             water_mask: false,
+             water_patches: false,
++            terrain_handover: None,
+         }),
+         ..Default::default()
+     };
+diff --git a/crates/horizon-client-render/src/gfx/pack_post/full_outputs_tests.rs b/crates/horizon-client-render/src/gfx/pack_post/full_outputs_tests.rs
+index 36cb2655b5..312a888c12 100644
+--- a/crates/horizon-client-render/src/gfx/pack_post/full_outputs_tests.rs
++++ b/crates/horizon-client-render/src/gfx/pack_post/full_outputs_tests.rs
+@@ -54,6 +54,7 @@ fn pack(outputs: u32) -> Post {
+             paged_maps: false,
+             water_mask: false,
+             water_patches: false,
++            terrain_handover: None,
+             declarations: "layout(location=0)in vec3 fixture_position;\n".into(),
+             body: "hz_Vertex=vec4(fixture_position,1.0);hz_Color=vec4(1.0);\
+                    hz_MultiTexCoord0=vec4(0.0);hz_MultiTexCoord1=vec4(240.0);\
+diff --git a/crates/horizon-client-render/src/gfx/pack_post/shadow_faces_tests.rs b/crates/horizon-client-render/src/gfx/pack_post/shadow_faces_tests.rs
+index 6400c1666a..c1123c9f96 100644
+--- a/crates/horizon-client-render/src/gfx/pack_post/shadow_faces_tests.rs
++++ b/crates/horizon-client-render/src/gfx/pack_post/shadow_faces_tests.rs
+@@ -50,6 +50,7 @@ fn pack() -> Post {
+             paged_maps: false,
+             water_mask: false,
+             water_patches: false,
++            terrain_handover: None,
+             declarations: "layout(location=0)in vec3 fixture_position;\n".into(),
+             body: "hz_Vertex=vec4(fixture_position,1.0);hz_Color=vec4(1.0);\
+                    hz_MultiTexCoord0=vec4(0.0);hz_MultiTexCoord1=vec4(240.0);\
+diff --git a/crates/horizon-client-render/src/gfx/pack_sky.rs b/crates/horizon-client-render/src/gfx/pack_sky.rs
+index 0d883c00d3..e8e779dcf9 100644
+--- a/crates/horizon-client-render/src/gfx/pack_sky.rs
++++ b/crates/horizon-client-render/src/gfx/pack_sky.rs
+@@ -108,6 +108,7 @@ pub fn inputs() -> horizon_shaders::GbuffersInputs {
+         paged_maps: false,
+         water_mask: false,
+         water_patches: false,
++        terrain_handover: None,
+     }
+ }
+ 
+@@ -139,6 +140,7 @@ pub fn celestial_inputs() -> horizon_shaders::GbuffersInputs {
+         paged_maps: false,
+         water_mask: false,
+         water_patches: false,
++        terrain_handover: None,
+     }
+ }
+ 
+diff --git a/crates/horizon-client-render/src/gfx/pack_weather.rs b/crates/horizon-client-render/src/gfx/pack_weather.rs
+index a00b797d66..675df78531 100644
+--- a/crates/horizon-client-render/src/gfx/pack_weather.rs
++++ b/crates/horizon-client-render/src/gfx/pack_weather.rs
+@@ -50,6 +50,7 @@ pub fn inputs() -> horizon_shaders::GbuffersInputs {
+         paged_maps: false,
+         water_mask: false,
+         water_patches: false,
++        terrain_handover: None,
+     }
+ }
+ 
+diff --git a/crates/horizon-shaders/src/translate/mod.rs b/crates/horizon-shaders/src/translate/mod.rs
+index 1ebc247e59..f62d0c69c0 100644
+--- a/crates/horizon-shaders/src/translate/mod.rs
++++ b/crates/horizon-shaders/src/translate/mod.rs
+@@ -196,6 +196,9 @@ pub struct GbuffersInputs {
+     /// (`horizonWaterPatch*`, camera-relative boxes) is discarded, so no water casts its light
+     /// into a hull. Not with a geometry stage.
+     pub water_patches: bool,
++    /// Terrain-local xyz and the packed section origin's w, as a GLSL vec4 expression.
++    /// Used to dither and order overlapping chunks and LOD tiles in the camera pass.
++    pub terrain_handover: Option<&'static str>,
+ }
+ 
+ /// Terrain's two parts drawn in one pass (`GbuffersInputs::parts`).
+@@ -511,6 +514,7 @@ fn translate(
+     let chunk_fade = gbuffers
+         .and_then(|g| g.attributes.iter().find(|(n, _)| n == "mc_chunkFade"))
+         .filter(|_| uses_name(&vertex.code, "mc_chunkFade") && !v.globals.contains("mc_chunkFade"));
++    let terrain_handover = gbuffers.filter(|_| !shadow).and_then(|g| g.terrain_handover);
+     let header = |stage: &Stage| {
+         let mut h = resources(&uniforms, &samplers, &images);
+         match (alpha_test_ref, &part_ref) {
+@@ -543,6 +547,17 @@ fn translate(
+         } else {
+             "in"
+         };
++        if terrain_handover.is_some() {
++            writeln!(
++                h,
++                "layout(location = {}) {direction} vec4 hz_terrainHandover;",
++                locations.len() + usize::from(parts.is_some())
++            )
++            .unwrap();
++            if stage.kind == ShaderStage::Fragment {
++                h.push_str(include_str!("terrain_handover.glsl"));
++            }
++        }
+         for (name, (location, decl)) in &locations {
+             writeln!(
+                 h,
+@@ -607,6 +622,23 @@ fn translate(
+         writeln!(vertex_main, "    {name} = hz_init_{name}();").unwrap();
+     }
+     vertex_main.push_str("    hz_main();\n");
++    if let Some(input) = terrain_handover {
++        writeln!(
++            vertex_main,
++            "    hz_terrainHandover = {input};\n    \
++             float hz_originW = hz_terrainHandover.w;\n    \
++             uint hz_fadeCode = uint(floor(max(-hz_originW, 0.0)));\n    \
++             bool hz_tile = (hz_originW > 0.0 ? uintBitsToFloat(floatBitsToUint(hz_originW) & 0xff800000u) : fract(abs(hz_originW))) > 0.001;\n    \
++             float hz_depthScale = hz_tile ? 0.998 : 1.0;\n    \
++             if (hz_fadeCode != 0u) {{\n        \
++                 uint hz_step = (hz_fadeCode - 1u) % 129u;\n        \
++                 if (hz_step < 64u) hz_depthScale *= 1.0 + 5e-6 * float(64u - hz_step);\n        \
++                 else if (!hz_tile) hz_depthScale *= 1.02;\n    \
++             }}\n    \
++             gl_Position.z = gl_Position.w - (gl_Position.w - gl_Position.z) * hz_depthScale;"
++        )
++        .unwrap();
++    }
+     if patches {
+         vertex_main.push_str("    horizonPatchPos = hz_Vertex.xyz;\n");
+     }
+@@ -654,6 +686,9 @@ fn translate(
+     if gbuffers.is_some_and(|g| g.far_depth) {
+         fragment_main.push_str("    gl_FragDepth = 1.0;\n");
+     }
++    if terrain_handover.is_some() {
++        fragment_main.push_str("    if (hz_terrainFaded(hz_terrainHandover)) discard;\n");
++    }
+     // Inside a boat's water patch (`GbuffersInputs::water_patches`): each box is a corner and
+     // its y range, then its two horizontal edges; water there, a little below and above (waves),
+     // casts nothing. Direct unrolled checks avoid local array allocations and spilling (#14782).
+diff --git a/crates/horizon-shaders/src/translate/terrain_handover.glsl b/crates/horizon-shaders/src/translate/terrain_handover.glsl
+new file mode 100644
+index 0000000000..2a49a3171a
+--- /dev/null
++++ b/crates/horizon-shaders/src/translate/terrain_handover.glsl
+@@ -0,0 +1,30 @@
++// Match terrain.wgsl's world-anchored dither as chunks and far tiles replace one another.
++bool hz_terrainFaded(vec4 handover) {
++    vec3 local = handover.xyz;
++    vec3 dx = dFdx(local);
++    vec3 dy = dFdy(local);
++    uint code = uint(floor(max(-handover.w, 0.0)));
++    if (code == 0u) return false;
++
++    uint step = (code - 1u) % 129u;
++    bool leaving = step >= 64u;
++    float progress = float(leaving ? step - 64u : step) / 64.0;
++    float size = exp2(float(max((code - 1u) / 129u, 4u)));
++    uvec2 cell = uvec2(ivec2(floor(local.xz / size)));
++    uint hash = cell.x * 73856093u ^ cell.y * 19349663u;
++    hash = (hash ^ (hash >> 13u)) * 0x5bd1e995u;
++    float start = float((hash ^ (hash >> 15u)) & 1023u) / 2048.0;
++    float ramp = clamp((progress - start) * 2.0, 0.0, 1.0);
++    float shown = leaving ? 1.0 - ramp : ramp;
++
++    vec3 normal = abs(cross(dx, dy));
++    vec2 plane = local.xy;
++    if (normal.x >= normal.y && normal.x >= normal.z) plane = local.yz;
++    else if (normal.y >= normal.z) plane = local.xz;
++    float pixel = max(length(dx), length(dy));
++    float unit = exp2(ceil(log2(max(pixel * 1.5, 1.0 / 16.0))));
++    uvec2 p = uvec2(ivec2(floor(plane / unit))) & uvec2(3u);
++    uint rows = p.y >= 2u ? 0x5d7f91b3u : 0x6e4ca280u;
++    uint bayer = (rows >> (((p.y & 1u) * 4u + p.x) * 4u)) & 0xfu;
++    return (float(bayer) + 0.5) / 16.0 >= shown;
++}
